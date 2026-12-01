@@ -17,6 +17,7 @@ import re
 import secrets
 import string
 import time
+from urllib.parse import urlparse
 
 import discord
 from discord.ext import commands, tasks
@@ -68,6 +69,7 @@ STAFF_COMMANDS = (set(ef.STAFF_COMMANDS) - {"winneradd", "winner", "dashboard"})
     "staffprotect", "staffunprotect", "showstaffconfig",
     "recrutsetup", "recrutrole", "recrutquestion", "recrutcooldown", "recrutlist",
     "config", "showconfig", "setlog", "setlogadmin", "setwelcome", "setleave", "setchest", "setevent",
+    "setwelcomemsg", "setgoodbyemsg", "setwelcomegif", "setgoodbyegif",
     "setrole", "ticketcategory", "setjournal", "givemoney", "setmoney", "givemf", "setmf",
     "shopadd", "shopstock", "shopprice", "shopremove", "verify", "verifsetup", "giveawayclaimtime",
 }
@@ -142,6 +144,10 @@ CONFIG_KEYS = {
     "journal_channel_id":   ("channel",  "Salon 📖・journal (annonces du propriétaire)"),
     "welcome_channel_id":   ("channel",  "Salon d'accueil"),
     "leave_channel_id":     ("channel",  "Salon des départs"),
+    "welcome_message":      ("text",     "Message d'accueil configurable par serveur"),
+    "goodbye_message":      ("text",     "Message de départ configurable par serveur"),
+    "welcome_gif_url":      ("image",    "Image ou GIF direct du message d'accueil"),
+    "goodbye_gif_url":      ("image",    "Image ou GIF direct du message de départ"),
     "chest_channel_id":     ("channel",  "Salon d'apparition des coffres (toutes les 2 h)"),
     "event_channel_id":     ("channel",  "Salon des événements / boss"),
     "ticket_category_id":   ("category", "Catégorie où créer les tickets"),
@@ -199,6 +205,21 @@ def _parse_config_value(guild, kind, raw):
         if v in ("off", "non", "0", "false", "inactif"):
             return "0", "désactivé"
         raise ValueError("Valeur attendue : on ou off.")
+    if kind == "text":
+        if not raw:
+            raise ValueError("Le message ne peut pas être vide.")
+        if len(raw) > 1800:
+            raise ValueError("Le message est trop long (maximum 1 800 caractères).")
+        return raw, raw[:70] + ("…" if len(raw) > 70 else "")
+    if kind == "image":
+        if raw.lower() in ("off", "none", "désactivé", "desactive", "disable", "disabled"):
+            return "", "désactivé"
+        parsed = urlparse(raw)
+        if parsed.scheme != "https" or not parsed.netloc:
+            raise ValueError("Donne un lien HTTPS direct vers une image ou un GIF.")
+        if not parsed.path.lower().endswith((".gif", ".png", ".jpg", ".jpeg", ".webp")):
+            raise ValueError("Le lien doit se terminer par .gif, .png, .jpg, .jpeg ou .webp.")
+        return raw, raw[:70] + ("…" if len(raw) > 70 else "")
     if kind in ("int", "pct", "number"):
         try:
             num = float(raw.replace(",", ".").replace(" ", ""))
@@ -258,6 +279,8 @@ async def showconfig(ctx):
                 v = f"<@&{v}>"
             elif kind == "bool":
                 v = "activé" if v == "1" else "désactivé"
+            elif kind in ("text", "image") and len(v) > 75:
+                v = v[:72] + "…"
             lines.append(f"• `{key}` — {label} : **{v}**")
         text = "\n".join(lines) or "Aucun réglage défini pour l'instant."
         e = frost_embed(title="⚙️ Configuration du serveur", desc=text[:3800], color=ICE)
@@ -284,6 +307,14 @@ _shortcut("setlog", "log_general_id", "Log 1 — modération, staff, tickets, gi
 _shortcut("setlogadmin", "log_admin_id", "Log avancé — candidatures et notes sensibles, admins uniquement. <#salon>")
 _shortcut("setwelcome", "welcome_channel_id", "Définir le salon d'accueil (admins). <#salon>")
 _shortcut("setleave", "leave_channel_id", "Définir le salon des départs (admins). <#salon>")
+_shortcut("setwelcomemsg", "welcome_message",
+          "Personnaliser le message d'accueil. Variables : {member}, {member_name}, {server}, {member_count}.")
+_shortcut("setgoodbyemsg", "goodbye_message",
+          "Personnaliser le message de départ. Variables : {member}, {member_name}, {server}, {member_count}.")
+_shortcut("setwelcomegif", "welcome_gif_url", "Définir l'image/GIF d'accueil. URL directe HTTPS ou off.")
+_shortcut("setgoodbyegif", "goodbye_gif_url", "Définir l'image/GIF de départ. URL directe HTTPS ou off.")
+add_alias("setgoodbyemsg", "setleavemsg")
+add_alias("setgoodbyegif", "setleavegif")
 _shortcut("setchest", "chest_channel_id", "Définir le salon des coffres COFFRESMUSK (admins). <#salon>")
 _shortcut("setevent", "event_channel_id", "Définir le salon des événements et du boss (admins). <#salon>")
 _shortcut("ticketcategory", "ticket_category_id", "Définir la catégorie des tickets (admins). <catégorie>")
@@ -1034,6 +1065,23 @@ def _is_dangerous(role: discord.Role) -> bool:
                 or p.manage_channels or p.manage_webhooks)
 
 
+def _roles_to_restore(guild, member, saved_role_ids, unverified_id=None):
+    bot_top_role = getattr(getattr(guild, "me", None), "top_role", None)
+    if bot_top_role is None:
+        return []
+    restored = []
+    for role_id in saved_role_ids:
+        try:
+            role = guild.get_role(int(role_id))
+        except (TypeError, ValueError):
+            continue
+        if (role and not role.is_default() and not role.managed and role < bot_top_role
+                and not _is_dangerous(role) and role not in member.roles
+                and str(role.id) != str(unverified_id)):
+            restored.append(role)
+    return restored
+
+
 @bot.listen("on_member_remove")
 async def _on_leave(member):
     if member.bot:
@@ -1088,18 +1136,15 @@ async def _on_join(member):
     finally:
         db.close()
     # retour : restauration sans doublon des rôles encore valides (jamais les rôles dangereux, ni si role-ban)
-    restored = []
-    if saved and not banned:
-        for rid in json.loads(saved["role_ids"]):
-            role = g.get_role(rid)
-            if (role and not role.managed and role < g.me.top_role and not _is_dangerous(role)
-                    and role not in member.roles and str(rid) != str(unverified_id)):
-                restored.append(role)
-        if restored:
-            try:
-                await member.add_roles(*restored, reason="Restauration au retour")
-            except discord.HTTPException:
-                restored = []
+    restored = (
+        _roles_to_restore(g, member, json.loads(saved["role_ids"]), unverified_id)
+        if saved and not banned else []
+    )
+    if restored:
+        try:
+            await member.add_roles(*restored, reason="Restauration au retour")
+        except discord.HTTPException:
+            restored = []
     if known:
         try:
             await member.send(f"❄ Bon retour sur **{g.name}** ! Tes données ont été restaurées"
@@ -1252,9 +1297,9 @@ CATEGORIES = {
     "💰 Économie": {"daily", "work", "mine", "solde", "bank", "payer", "top", "markets", "buy", "inventaire",
                     "marche", "marchebuy", "marchesell", "echange", "echangeaccept", "enchere", "encherebuy",
                     "revente", "blackmarket", "facture", "patrimoine", "transfertinter", "emprunt", "rembourser",
-                    "assurance", "caisse"},
-    "📈 Progression": {"profil", "succes", "missions", "missionclaim", "rankup", "quitterstaff", "setrankstaff",
-                       "salaire", "statup", "stats", "anniversaire"},
+                    "assurance", "caisse", "givemoney", "setmoney", "givemf", "setmf", "shopadd", "shopstock",
+                    "shopprice", "shopremove", "adminabuse"},
+    "📈 Progression": {"profil", "succes", "missions", "missionclaim", "statup", "stats", "anniversaire"},
     "🎮 Jeux & activités": {"pileouface", "des", "roulette", "blackjack", "courses", "raid", "attack", "kill",
                             "block", "chest", "toc", "printemps", "carburant", "ballonor", "ballonpayprice"},
     "🐾 Animaux & garage": {"animal", "garage", "reproduire", "combat", "dresser", "recuperation", "winphone"},
@@ -1262,21 +1307,20 @@ CATEGORIES = {
     "👪 Familles & gouvernement": {"famille", "guerre", "election", "gouvernement", "vote", "loi", "lois"},
     "🛡️ Modération": {"warn", "warnhistory", "ban", "banned", "unban", "setbanrole", "clear", "lock", "unlock",
                       "mute", "unmute", "kick", "slowmode", "nick", "automod", "starboard", "amende"},
-    "📩 Tickets & giveaways": {"ticketpanel", "ticketping", "tickettype", "ticketnote", "ticketnotes", "claim", "close",
-                               "ticketadd", "ticketremove", "chastaff", "giveaway", "gwreroll", "claimgw"},
-    "🌍 BumpWorld": {"bump", "bumpset", "bumpleave"},
-    "🏅 Staff & recrutement": {"rolestaff", "rolestaffremove", "rolestaffcap", "rolestaffwaitrole",
-                              "staffup", "staffdown", "staffremove", "staffinfo", "staffboard",
-                              "staffweights", "staffthreshold", "staffactivitywindow", "staffderank",
-                              "staffprotect", "staffunprotect", "showstaffconfig",
-                              "staffstats", "rankstaff", "recrutstatut",
-                              "recrutsetup", "recrutrole", "recrutquestion", "recrutcooldown",
-                              "recrutlist"},
+    "📩 Tickets": {"ticketpanel", "ticketping", "tickettype", "ticketnote", "ticketnotes", "ticketcategory",
+                   "claim", "close", "ticketadd", "ticketremove", "chastaff"},
+    "🎉 Giveaways": {"giveaway", "gwreroll", "claimgw", "giveawayclaimtime"},
+    "🌍 BumpWorld": {"bump", "bumpset", "bumpleave", "setbump", "setbumprole"},
+    "🏅 Staff": {"rankup", "quitterstaff", "setrankstaff", "salaire", "rolestaff", "rolestaffremove",
+                 "rolestaffcap", "rolestaffwaitrole", "staffup", "staffdown", "staffremove", "staffinfo",
+                 "staffboard", "staffweights", "staffthreshold", "staffactivitywindow", "staffderank",
+                 "staffprotect", "staffunprotect", "showstaffconfig", "staffstats", "rankstaff"},
+    "📋 Recrutement": {"recrutstatut", "recrutsetup", "recrutrole", "recrutquestion", "recrutcooldown",
+                       "recrutlist"},
     "⚙️ Administration": {"config", "showconfig", "setlog", "setlogadmin", "setwelcome", "setleave", "setchest", "setevent",
-                          "setrole", "ticketcategory", "setjournal", "givemoney", "setmoney", "givemf", "setmf", "shopadd",
-                          "shopstock", "shopprice", "shopremove", "adminabuse", "setprefix", "autosuivi", "giveawayclaimtime",
-                          "autoreactrole", "verify", "verifsetup", "setfee", "setcrosslimit", "dashboard",
-                          "activity", "journal", "servers"},
+                          "setwelcomemsg", "setgoodbyemsg", "setwelcomegif", "setgoodbyegif",
+                          "setrole", "setjournal", "setprefix", "autosuivi", "autoreactrole", "verify", "verifsetup",
+                          "setfee", "setcrosslimit", "dashboard", "activity", "journal", "servers"},
     "📡 Serveur & infos": {"invites", "topinvites", "userinfo", "serverinfo", "avatar", "banner",
                            "roleinfo", "channelinfo", "ping", "statsbot", "invite", "prefix", "menu", "help"},
 }
@@ -1351,7 +1395,10 @@ def _about_embed():
 
 
 def _help_categories_for(kind):
-    return sorted({_category_of(c.name) for c in _visible_commands(kind)})
+    visible = {_category_of(command.name) for command in _visible_commands(kind)}
+    ordered = list(CATEGORIES)
+    ordered.extend(sorted(visible - set(ordered)))
+    return ordered
 
 
 def _format_command_line(c, prefix):
@@ -1378,9 +1425,18 @@ class HelpCategorySelect(discord.ui.Select):
             return
         cat = self.values[0]
         cmds = [c for c in _visible_commands(self.kind) if _category_of(c.name) == cat]
-        lines = [_format_command_line(c, prefix) for c in sorted(cmds, key=lambda c: c.name)]
-        e = frost_embed(title=f"❄ {cat}", desc="\n\n".join(lines)[:3900], color=ICE)
-        e.set_footer(text=f"{len(cmds)} commande(s) — détail : {prefix}help <commande>")
+        if cmds:
+            lines = [_format_command_line(c, prefix) for c in sorted(cmds, key=lambda c: c.name)]
+            description = "\n\n".join(lines)[:3900]
+            footer = f"{len(cmds)} commande(s) — détail : {prefix}help <commande>"
+        else:
+            description = (
+                "🚧 **En cours de développement**\n\n"
+                "Cette catégorie sera disponible bientôt. Emilia Frost est en plein progrès."
+            )
+            footer = "En cours de développement"
+        e = frost_embed(title=f"❄ {cat}", desc=description, color=ICE)
+        e.set_footer(text=footer)
         await inter.response.edit_message(embed=e, view=self.view)
 
 
@@ -1422,6 +1478,31 @@ async def help_cmd(ctx, *, topic: str = ""):
              f"`{prefix}help <commande>` pour le détail d'une commande précise.",
         color=ICE)
     await ctx.send(embed=e, view=HelpView(kind))
+
+
+@bot.tree.command(name="help", description="Aide interactive d'Emilia Frost par catégorie")
+async def slash_help(interaction: discord.Interaction):
+    user = interaction.user
+    guild = interaction.guild
+    if ef.OWNER_ID and user.id == ef.OWNER_ID:
+        kind = "owner"
+    elif guild is not None:
+        context = type("HelpContext", (), {"guild": guild, "author": user})()
+        kind = "staff" if ef.admin_check(context) or ef.mod_check(context) else "member"
+    else:
+        kind = "member"
+
+    prefix = _prefix_for(kind, guild.id if guild else None)
+    titles = {"member": "Commandes membres", "staff": "Commandes staff", "owner": "Commandes propriétaire"}
+    commands_for_user = _visible_commands(kind)
+    categories = _help_categories_for(kind)
+    embed = frost_embed(
+        title=f"❄ Aide — {titles[kind]}",
+        desc=f"**{len(commands_for_user)}** commande(s), réparties en **{len(categories)}** catégories.\n\n"
+             "Choisis une catégorie dans le menu pour voir les commandes disponibles.",
+        color=ICE,
+    )
+    await interaction.response.send_message(embed=embed, view=HelpView(kind), ephemeral=True)
 
 
 # ══════════════════════════════════════════════════════════════════════

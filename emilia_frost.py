@@ -818,6 +818,7 @@ global_cd = commands.CooldownMapping.from_cooldown(5, 60, commands.BucketType.us
 @bot.event
 async def on_ready():
     print(f"❄ {EMILIA} connectée — {len(bot.guilds)} serveur(s)")
+    await _prime_invite_cache()
     try:
         await bot.tree.sync()
         print("  Slash commands synchronisées.")
@@ -869,38 +870,79 @@ async def on_command_error(ctx, error):
     print("CMD ERROR:", repr(error))
     await ctx.send("❄ Une erreur est survenue. J'ai noté, ne t'inquiète pas.")
 
-@bot.event
-async def on_member_join(member):
-    g = member.guild
+def _render_member_announcement(template, member, guild):
+    values = {
+        "member": member.mention,
+        "member_mention": member.mention,
+        "member_name": member.display_name,
+        "member_id": str(member.id),
+        "server": guild.name,
+        "server_name": guild.name,
+        "member_count": str(guild.member_count or 0),
+    }
+    return re.sub(
+        r"\{([a-zA-Z0-9_]+)\}",
+        lambda match: str(values.get(match.group(1), match.group(0))),
+        template or "",
+    )
+
+
+async def _send_member_announcement(member, *, welcome):
+    guild = member.guild
+    channel_key = "welcome_channel_id" if welcome else "leave_channel_id"
+    message_key = "welcome_message" if welcome else "goodbye_message"
+    image_key = "welcome_gif_url" if welcome else "goodbye_gif_url"
+    default_message = (
+        "Bienvenue {member} sur **{server}** ! Tu es le membre **#{member_count}**."
+        if welcome else
+        "Au revoir {member_name} ! **{server}** compte maintenant **{member_count}** membre(s)."
+    )
+
     db = connect()
     try:
-        welcome = config_get(db, g.id, "welcome_channel_id")
-        if welcome:
-            ch = g.get_channel(int(welcome))
-            if ch:
-                embed = frost_embed(
-                    title="❄ Bienvenue",
-                    desc=f"« {member.mention} entre dans mon domaine.\n"
-                         f"Conduis-toi bien. La glace voit tout. »",
-                    color=FROST,
-                    fields=[("👤 Membre", str(member), False),
-                            ("📅 Arrivée", fmt_ts(now()), False)])
-                await ch.send(embed=embed)
+        channel_id = config_get(db, guild.id, channel_key)
+        template = config_get(db, guild.id, message_key, default_message) or default_message
+        image_url = config_get(db, guild.id, image_key) or None
     finally:
         db.close()
 
+    if not channel_id:
+        return
+    try:
+        channel = guild.get_channel(int(channel_id))
+    except (TypeError, ValueError):
+        return
+    if channel is None:
+        return
+
+    server_icon = guild.icon.url if guild.icon else None
+    embed = frost_embed(
+        title="❄ Bienvenue !" if welcome else "🌙 Départ",
+        desc=_render_member_announcement(template, member, guild),
+        color=FROST if welcome else ICE,
+        author=(guild.name, server_icon),
+        thumbnail=member.display_avatar.url,
+        image=image_url,
+    )
+    try:
+        await channel.send(
+            embed=embed,
+            allowed_mentions=discord.AllowedMentions(
+                users=[member], roles=False, everyone=False, replied_user=False
+            ),
+        )
+    except (discord.HTTPException, AttributeError) as error:
+        print(f"[member announcement] {guild.id}: {error}")
+
+
+@bot.event
+async def on_member_join(member):
+    await _send_member_announcement(member, welcome=True)
+
+
 @bot.event
 async def on_member_remove(member):
-    g = member.guild
-    db = connect()
-    try:
-        leave = config_get(db, g.id, "leave_channel_id")
-        if leave:
-            ch = g.get_channel(int(leave))
-            if ch:
-                await ch.send(f"🕳 {member.mention} a quitté le domaine. La glace s'en souviendra.")
-    finally:
-        db.close()
+    await _send_member_announcement(member, welcome=False)
 
 # ══════════════════════════════════════════════════════════════════════
 #  A. ÉCONOMIE & PATRIMOINE
@@ -3437,37 +3479,135 @@ async def on_message_edit(before, after):
 # ══════════════════════════════════════════════════════════════════════
 #  U. INVITE TRACKER
 # ══════════════════════════════════════════════════════════════════════
-@bot.event
-async def on_member_add(member):
-    try:
-        invites = await member.guild.invites()
-    except discord.HTTPException:
-        return
-    total = sum(i.uses for i in invites)
-    db = connect()
-    try:
-        prev = db.execute(
-            "SELECT total FROM invites WHERE guild_id=? AND user_id=0",
-            (member.guild.id,)).fetchone()
-        prev_total = prev["total"] if prev else 0
-        delta = total - prev_total
-        db.execute(
-            "INSERT INTO invites (guild_id, user_id, total) VALUES (?,?,?) "
-            "ON CONFLICT(guild_id, user_id) DO UPDATE SET total=excluded.total",
-            (member.guild.id, 0, total))
-        if delta > 0:
-            # Attribuer à l'inviteur si possible (via membre)
-            for inv in invites:
-                if inv.inviter and inv.uses > 0:
-                    db.execute(
-                        "INSERT INTO invites (guild_id, user_id, total) VALUES (?,?,?) "
-                        "ON CONFLICT(guild_id, user_id) DO UPDATE SET total=total+?",
-                        (member.guild.id, inv.inviter.id, 0, 1))
-                    log_event(db, member.guild.id, inv.inviter.id, "invite", member.id)
-                    break
-        db.commit()
-    finally:
-        db.close()
+_invite_usage_cache = {}
+_invite_locks = {}
+_pending_invite_attributions = {}
+
+
+def _invite_snapshot(invites):
+    return {
+        invite.code: max(0, int(invite.uses or 0))
+        for invite in invites
+        if getattr(invite, "code", None)
+    }
+
+
+def _find_invite_increase(previous, invites):
+    changes = []
+    for invite in invites:
+        code = getattr(invite, "code", None)
+        inviter = getattr(invite, "inviter", None)
+        if not code or inviter is None:
+            continue
+        increase = max(0, int(invite.uses or 0) - previous.get(code, 0))
+        if increase:
+            changes.append((increase, invite))
+    if not changes:
+        return None
+    largest = max(increase for increase, _ in changes)
+    best = [invite for increase, invite in changes if increase == largest]
+    return (best[0], largest) if len(best) == 1 else None
+
+
+def _queue_pending_invites(guild_id, inviter_id, count):
+    if count > 0:
+        queue = _pending_invite_attributions.setdefault(guild_id, [])
+        queue.append({
+            "inviter_id": inviter_id,
+            "remaining": count,
+            "expires_at": time.monotonic() + 20,
+        })
+
+
+def _take_pending_inviter(guild_id):
+    queue = _pending_invite_attributions.get(guild_id, [])
+    current_time = time.monotonic()
+    queue[:] = [entry for entry in queue if entry["expires_at"] > current_time]
+    for index, entry in enumerate(queue):
+        entry["remaining"] -= 1
+        inviter_id = entry["inviter_id"]
+        if entry["remaining"] <= 0:
+            queue.pop(index)
+        if not queue:
+            _pending_invite_attributions.pop(guild_id, None)
+        return inviter_id
+    _pending_invite_attributions.pop(guild_id, None)
+    return None
+
+
+async def _cache_guild_invites(guild):
+    lock = _invite_locks.setdefault(guild.id, asyncio.Lock())
+    async with lock:
+        try:
+            invites = await guild.invites()
+        except discord.HTTPException as error:
+            print(f"[invite tracker] impossible de lire les invitations de {guild.id}: {error}")
+            return
+        _invite_usage_cache[guild.id] = _invite_snapshot(invites)
+
+
+async def _prime_invite_cache():
+    for guild in bot.guilds:
+        await _cache_guild_invites(guild)
+
+
+@bot.listen("on_guild_join")
+async def _on_guild_join_cache_invites(guild):
+    await _cache_guild_invites(guild)
+
+
+@bot.listen("on_guild_remove")
+async def _on_guild_remove_clear_invites(guild):
+    _invite_usage_cache.pop(guild.id, None)
+    _pending_invite_attributions.pop(guild.id, None)
+    _invite_locks.pop(guild.id, None)
+
+
+@bot.listen("on_member_join")
+async def _track_invite_join(member):
+    guild = member.guild
+    lock = _invite_locks.setdefault(guild.id, asyncio.Lock())
+    await asyncio.sleep(0.5)
+    async with lock:
+        try:
+            invites = await guild.invites()
+        except discord.HTTPException as error:
+            print(f"[invite tracker] attribution indisponible pour {guild.id}: {error}")
+            return
+
+        previous = _invite_usage_cache.get(guild.id)
+        current = _invite_snapshot(invites)
+        if previous is None:
+            _invite_usage_cache[guild.id] = current
+            return
+
+        detected = _find_invite_increase(previous, invites)
+        inviter_id = None
+        if detected:
+            used_invite, increase = detected
+            inviter_id = used_invite.inviter.id
+            _queue_pending_invites(guild.id, inviter_id, increase - 1)
+        else:
+            inviter_id = _take_pending_inviter(guild.id)
+
+        _invite_usage_cache[guild.id] = current
+        db = connect()
+        try:
+            db.execute(
+                "INSERT INTO invites (guild_id, user_id, total) VALUES (?,?,?) "
+                "ON CONFLICT(guild_id, user_id) DO UPDATE SET total=excluded.total",
+                (guild.id, 0, sum(current.values())),
+            )
+            if inviter_id:
+                db.execute(
+                    "INSERT INTO invites (guild_id, user_id, total) VALUES (?,?,1) "
+                    "ON CONFLICT(guild_id, user_id) DO UPDATE SET total=total+1",
+                    (guild.id, inviter_id),
+                )
+                log_event(db, guild.id, inviter_id, "invite", member.id)
+            db.commit()
+        finally:
+            db.close()
 
 @bot.command(name="invites", help="Tes invitations valides.")
 async def invites(ctx):
