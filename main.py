@@ -96,7 +96,7 @@ def main() -> None:
         return
 
     try:
-        import emilia_frost  # noqa: F401
+        import emilia_frost as ef  # noqa: F401
         import emilia_extra
     except ModuleNotFoundError as error:
         if error.name not in {"emilia_frost", "emilia_extra"}:
@@ -104,6 +104,9 @@ def main() -> None:
         _run_modular_bot(token)
         return
 
+    # The patch replaces the help command only after all legacy commands have been registered.
+    import emilia_help_patch
+    emilia_help_patch.apply(emilia_extra)
     emilia_extra.main()
 
 
