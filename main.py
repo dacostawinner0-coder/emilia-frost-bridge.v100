@@ -98,6 +98,9 @@ def main() -> None:
         
     threading.Thread(target=start_health_server, daemon=True).start()
 
+    import emilia_backup
+    backup_status = emilia_backup.restore(token)
+
     try:
         import emilia_frost as ef  # noqa: F401
         import emilia_extra
@@ -106,7 +109,8 @@ def main() -> None:
             raise
         _run_modular_bot(token)
         return
-
+        
+        emilia_backup.apply(ef, backup_status)
     # The patch replaces the help command only after all legacy commands have been registered.
     import emilia_help_patch
     emilia_help_patch.apply(emilia_extra)
