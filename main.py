@@ -8,6 +8,7 @@ health endpoint for deployment diagnostics.
 from __future__ import annotations
 
 import os
+import threading
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 try:
