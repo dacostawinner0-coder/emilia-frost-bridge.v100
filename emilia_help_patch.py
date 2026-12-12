@@ -123,7 +123,7 @@ def apply(extra):
         if topic.startswith("w."):
             topic = topic[2:]
         if topic:
-                       command = next((c for c in extra.bot.commands
+        command = next((c for c in extra.bot.commands
                             if not c.hidden and _command_kind(extra, c) == kind
                             and _category_for(extra, c) in ACTIVE_CATEGORIES
                             and (c.name == topic or topic in c.aliases)), None) , None)
@@ -158,7 +158,7 @@ def apply(extra):
     async def slash_help(interaction: discord.Interaction):
         guild = interaction.guild
         user = interaction.user
-                if extra.ef.OWNER_ID and user.id == extra.ef.OWNER_ID:
+        if extra.ef.OWNER_ID and user.id == extra.ef.OWNER_ID:
             kind = "owner"
         elif guild and (user.id == guild.owner_id or user.guild_permissions.administrator
                         or user.guild_permissions.moderate_members):
