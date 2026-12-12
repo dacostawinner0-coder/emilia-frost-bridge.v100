@@ -123,9 +123,10 @@ def apply(extra):
         if topic.startswith("w."):
             topic = topic[2:]
         if topic:
-            command = next((candidate for candidate in _active_commands(extra, kind, _category_for(extra, c))
-                            for c in [candidate]
-                            if candidate.name == topic or topic in candidate.aliases), None)
+                       command = next((c for c in extra.bot.commands
+                            if not c.hidden and _command_kind(extra, c) == kind
+                            and _category_for(extra, c) in ACTIVE_CATEGORIES
+                            and (c.name == topic or topic in c.aliases)), None) , None)
             if command is None:
                 # Commands in unfinished categories deliberately do not get represented as usable.
                 await ctx.send(f"❄ `{topic}` est introuvable ou **{IN_PROGRESS}**. Tape `{prefix}help` pour les catégories.")
