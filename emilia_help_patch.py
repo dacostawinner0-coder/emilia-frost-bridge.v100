@@ -123,7 +123,7 @@ def apply(extra):
         if topic.startswith("w."):
             topic = topic[2:]
         if topic:
-        command = next((c for c in extra.bot.commands
+          command = next((c for c in extra.bot.commands
                             if not c.hidden and _command_kind(extra, c) == kind
                             and _category_for(extra, c) in ACTIVE_CATEGORIES
                             and (c.name == topic or topic in c.aliases)), None)
