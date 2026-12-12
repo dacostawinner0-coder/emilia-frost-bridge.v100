@@ -1528,13 +1528,12 @@ async def _setup_hook():
 bot.setup_hook = _setup_hook
 
 
-@bot.listen("on_ready")
-async def _on_ready_extra():
-    for guild in bot.guilds:
-        try:
-            await _send_intro(guild)
-        except Exception as ex:
-            print("intro:", ex)
+@bot.listen("on_guild_join")
+async def _on_guild_join_extra(guild):
+    try:
+        await _send_intro(guild)
+    except Exception as ex:
+        print("intro:", ex)
 
 
 for _alias, _target in (("level", "profil"), ("bail", "release"), ("winnerstore", "winner"),
