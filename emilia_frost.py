@@ -825,7 +825,7 @@ async def on_ready():
     except Exception as e:
         print("  Sync slash:", e)
     # Démarre TOUTES les tâches automatiques (13) — évite les doublons via is_running()
-            for t in (auto_tax_loop, chest_loop, boss_loop,
+          for t in (auto_tax_loop, chest_loop, boss_loop,
               interest_loop, mission_loop, winphone_loop,
               giveaway_loop, bank_interest_loop, auction_loop,
               family_upkeep_loop, war_loop, staff_salary_loop):
