@@ -46,15 +46,12 @@ def _active_commands(extra, kind, category):
 
 
 def _categories(extra, kind):
-    # Keep every real category visible, including empty/in-progress ones, while
-    # ensuring the seven confirmed systems always appear in the menu.
-    existing = list(extra.CATEGORIES)
-    for category in ACTIVE_CATEGORIES:
-        if category not in existing:
-            existing.append(category)
-    known = {_category_for(extra, c) for c in extra.bot.commands if not c.hidden
-             and _command_kind(extra, c) == kind}
-    return existing + sorted(known - set(existing))
+    """Seulement les catégories qui contiennent des commandes de ce type."""
+    known = {_category_for(extra, c) for c in extra.bot.commands
+             if not c.hidden and _command_kind(extra, c) == kind}
+    ordered = [c for c in extra.CATEGORIES if c in known]
+    ordered += sorted(known - set(ordered))
+    return ordered
 
 
 def _description(command):
