@@ -95,6 +95,8 @@ def main() -> None:
     if not token:
         start_health_server()
         return
+        
+    threading.Thread(target=start_health_server, daemon=True).start()
 
     try:
         import emilia_frost as ef  # noqa: F401
