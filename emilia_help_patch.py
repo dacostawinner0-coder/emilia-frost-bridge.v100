@@ -157,7 +157,7 @@ def apply(extra):
     async def slash_help(interaction: discord.Interaction):
         guild = interaction.guild
         user = interaction.user
-        if ef.OWNER_ID and user.id == ef.OWNER_ID:
+                if extra.ef.OWNER_ID and user.id == extra.ef.OWNER_ID:
             kind = "owner"
         elif guild and (user.id == guild.owner_id or user.guild_permissions.administrator
                         or user.guild_permissions.moderate_members):
