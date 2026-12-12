@@ -111,6 +111,7 @@ def main() -> None:
         return
         
         emilia_backup.apply(ef, backup_status)
+        
     # The patch replaces the help command only after all legacy commands have been registered.
     import emilia_help_patch
     emilia_help_patch.apply(emilia_extra)
