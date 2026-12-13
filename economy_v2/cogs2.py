@@ -654,13 +654,13 @@ def install2(bot: commands.Bot) -> None:
     previous_setup = bot.setup_hook
 
     async def setup_hook2():
+        if previous_setup:
+            await previous_setup()         # crée d'abord les tables (schema.init_db)
         db = ef.connect()
         try:
             fam.import_legacy(db)          # recopie (une fois) les anciennes familles ; ne supprime rien
         finally:
             db.close()
-        if previous_setup:
-            await previous_setup()
         bot.add_dynamic_items(BallonVoteButton)
 
     bot.setup_hook = setup_hook2
