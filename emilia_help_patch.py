@@ -4,6 +4,8 @@ from __future__ import annotations
 import discord
 from discord.ext import commands
 
+import emilia_frost as ef
+
 
 # These groups are the currently supported help categories. Other command groups
 # remain discoverable as categories, but are explicitly marked in development.
@@ -15,6 +17,7 @@ ACTIVE_CATEGORIES = (
     "📋 Recrutement",
     "🌍 BumpWorld",
     "📩 Tickets",
+    "💰 Économie",
 )
 IN_PROGRESS = "🛠️ En cours de développement"
 ABOUT_VALUE = "__emilia_help_about__"
@@ -46,12 +49,15 @@ def _active_commands(extra, kind, category):
 
 
 def _categories(extra, kind):
-    """Seulement les catégories qui contiennent des commandes de ce type."""
-    known = {_category_for(extra, c) for c in extra.bot.commands
-             if not c.hidden and _command_kind(extra, c) == kind}
-    ordered = [c for c in extra.CATEGORIES if c in known]
-    ordered += sorted(known - set(ordered))
-    return ordered
+    # Keep every real category visible, including empty/in-progress ones, while
+    # ensuring the seven confirmed systems always appear in the menu.
+    existing = list(extra.CATEGORIES)
+    for category in ACTIVE_CATEGORIES:
+        if category not in existing:
+            existing.append(category)
+    known = {_category_for(extra, c) for c in extra.bot.commands if not c.hidden
+             and _command_kind(extra, c) == kind}
+    return existing + sorted(known - set(existing))
 
 
 def _description(command):
@@ -123,10 +129,9 @@ def apply(extra):
         if topic.startswith("w."):
             topic = topic[2:]
         if topic:
-            command = next((c for c in extra.bot.commands
-                            if not c.hidden and _command_kind(extra, c) == kind
-                            and _category_for(extra, c) in ACTIVE_CATEGORIES
-                            and (c.name == topic or topic in c.aliases)), None)
+            command = next((candidate for candidate in _active_commands(extra, kind, _category_for(extra, c))
+                            for c in [candidate]
+                            if candidate.name == topic or topic in candidate.aliases), None)
             if command is None:
                 # Commands in unfinished categories deliberately do not get represented as usable.
                 await ctx.send(f"❄ `{topic}` est introuvable ou **{IN_PROGRESS}**. Tape `{prefix}help` pour les catégories.")
@@ -158,7 +163,7 @@ def apply(extra):
     async def slash_help(interaction: discord.Interaction):
         guild = interaction.guild
         user = interaction.user
-        if extra.ef.OWNER_ID and user.id == extra.ef.OWNER_ID:
+        if ef.OWNER_ID and user.id == ef.OWNER_ID:
             kind = "owner"
         elif guild and (user.id == guild.owner_id or user.guild_permissions.administrator
                         or user.guild_permissions.moderate_members):
