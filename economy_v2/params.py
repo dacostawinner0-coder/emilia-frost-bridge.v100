@@ -71,7 +71,7 @@ _d("assurance_plus_price", "int", None, "Prix de l'Assurance+ (Frost, 7 jours)."
 # ── BOX / GÂCHA / cartes ──────────────────────────────────────────────────────
 _d("box_table", "json", None, "Récompenses des BOX : [{\"type\":\"argent|frost|flocons|card\",\"amount\":int,\"weight\":pct}] (somme = 100).")
 _d("gacha_table", "json", None, "Récompenses GÂCHA : [{\"type\":\"flocons|item\",\"amount\":int|\"key\":str,\"weight\":pct}] (somme = 100).")
-_d("card_default_reward", "json", None, "Récompense de la carte spéciale achetée à la boutique de Noël : {\"type\":\"item\",\"key\":\"...\"}.")
+_d("card_default_reward", "json", None, "Récompense de la carte spéciale achetée à la boutique de Noël : {\"type\":\"item\",\"key\":\"...\"} ou {\"type\":\"random_item\",\"source\":[\"winnestore\",\"boutique_noel\"]}.")
 _d("card_valid_days", "int", None, "Durée de validité (jours) des cartes spéciales ; vide = illimitée.")
 
 # ── Popularité ────────────────────────────────────────────────────────────────
@@ -169,8 +169,12 @@ def _validate_json(key: str, value):
     if key == "gacha_table":
         return _validate_table(value, {"flocons", "item"})
     if key == "card_default_reward":
-        if not isinstance(value, dict) or value.get("type") not in ("item", "argent", "frost", "flocons"):
+        if not isinstance(value, dict) or value.get("type") not in ("item", "random_item", "argent", "frost", "flocons"):
             raise ParamError("Récompense de carte invalide.")
+        if value["type"] == "random_item":
+            src = value.get("source")
+            if not isinstance(src, list) or not src or not set(src) <= {"winnestore", "boutique_noel"}:
+                raise ParamError("« source » doit être une liste parmi « winnestore » et « boutique_noel ».")
         return value
     if key == "game_reward":
         if not isinstance(value, dict) or value.get("type") not in ("argent", "frost", "flocons"):

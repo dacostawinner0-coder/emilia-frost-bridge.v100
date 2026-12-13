@@ -814,6 +814,15 @@ def _apply_reward(db, g, u, reward: dict, now, source) -> dict:
     if kind == "item":
         _add_item(db, g, u, reward["key"], int(reward.get("qty", 1)))
         return {"type": "item", "key": reward["key"]}
+    if kind == "random_item":
+        pool = []
+        if "winnestore" in reward["source"]:
+            pool += [i[0] for i in catalog.WINNESTORE_ITEMS]
+        if "boutique_noel" in reward["source"]:
+            pool += [i[0] for i in catalog.XMAS_ITEMS if i[0] != "carte_speciale"]   # jamais une carte dans une carte
+        key = random.choice(pool)
+        _add_item(db, g, u, key, 1)
+        return {"type": "item", "key": key}
     if kind == "card":
         card_reward = params.require(db, g, "card_default_reward")["card_default_reward"]
         return {"type": "card", "code": _create_card(db, g, u, card_reward, now)}
