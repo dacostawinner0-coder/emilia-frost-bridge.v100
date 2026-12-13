@@ -98,6 +98,10 @@ def main() -> None:
         
     threading.Thread(target=start_health_server, daemon=True).start()
 
+    # Restaure la base depuis la dernière sauvegarde en MP (le disque Render est effacé à chaque redémarrage).
+    import emilia_backup
+    backup_status = emilia_backup.restore(token)
+
     try:
         import emilia_frost as ef  # noqa: F401
         import emilia_extra
@@ -107,6 +111,8 @@ def main() -> None:
         _run_modular_bot(token)
         return
 
+    emilia_backup.apply(ef, backup_status)
+
     # The patch replaces the help command only after all legacy commands have been registered.
     import emilia_help_patch
     emilia_help_patch.apply(emilia_extra)
@@ -114,6 +120,12 @@ def main() -> None:
     # solde, payer, alias market/trade) ; les autres modules (tickets, giveaway, modération...) sont intacts.
     import economy_v2
     economy_v2.install(emilia_extra.bot)
+    # Quêtes hebdomadaires du staff (points de staff bonus).
+    import emilia_quests
+    emilia_quests.apply(emilia_extra)
+    # Les salons d'entretien de recrutement deviennent de vrais tickets.
+    import emilia_ticketfix
+    emilia_ticketfix.apply(emilia_extra)
     emilia_extra.main()
 
 

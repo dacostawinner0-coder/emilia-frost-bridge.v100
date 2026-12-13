@@ -49,15 +49,12 @@ def _active_commands(extra, kind, category):
 
 
 def _categories(extra, kind):
-    # Keep every real category visible, including empty/in-progress ones, while
-    # ensuring the seven confirmed systems always appear in the menu.
-    existing = list(extra.CATEGORIES)
-    for category in ACTIVE_CATEGORIES:
-        if category not in existing:
-            existing.append(category)
-    known = {_category_for(extra, c) for c in extra.bot.commands if not c.hidden
-             and _command_kind(extra, c) == kind}
-    return existing + sorted(known - set(existing))
+    """Seulement les catégories qui contiennent des commandes de ce type d'aide."""
+    known = {_category_for(extra, c) for c in extra.bot.commands
+             if not c.hidden and _command_kind(extra, c) == kind}
+    ordered = [c for c in extra.CATEGORIES if c in known]
+    ordered += sorted(known - set(ordered))
+    return ordered
 
 
 def _description(command):
@@ -129,9 +126,10 @@ def apply(extra):
         if topic.startswith("w."):
             topic = topic[2:]
         if topic:
-            command = next((candidate for candidate in _active_commands(extra, kind, _category_for(extra, c))
-                            for c in [candidate]
-                            if candidate.name == topic or topic in candidate.aliases), None)
+            command = next((c for c in extra.bot.commands
+                            if not c.hidden and _command_kind(extra, c) == kind
+                            and _category_for(extra, c) in ACTIVE_CATEGORIES
+                            and (c.name == topic or topic in c.aliases)), None)
             if command is None:
                 # Commands in unfinished categories deliberately do not get represented as usable.
                 await ctx.send(f"❄ `{topic}` est introuvable ou **{IN_PROGRESS}**. Tape `{prefix}help` pour les catégories.")
