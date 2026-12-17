@@ -126,6 +126,9 @@ def main() -> None:
     # Les salons d'entretien de recrutement deviennent de vrais tickets.
     import emilia_ticketfix
     emilia_ticketfix.apply(emilia_extra)
+    # Staff+ : absences, évaluation personnalisée, rankup/derank, demandes au-dessus du niveau 10.
+    import emilia_staffplus
+    emilia_staffplus.apply(emilia_extra)
     emilia_extra.main()
 
 
