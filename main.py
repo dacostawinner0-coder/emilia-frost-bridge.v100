@@ -129,6 +129,18 @@ def main() -> None:
     # Staff+ : absences, évaluation personnalisée, rankup/derank, demandes au-dessus du niveau 10.
     import emilia_staffplus
     emilia_staffplus.apply(emilia_extra)
+    # Niveaux des membres : paliers, BOX, salon dédié, carte image (bloqué sans +lvlchannel).
+    import emilia_levels
+    emilia_levels.apply(emilia_extra)
+    # Invitations : journal, valides, usage unique, redémarrages.
+    import emilia_invites
+    emilia_invites.apply(emilia_extra)
+    # WINNERMUSK : catalogue permanent avec ID, prix en Frost.
+    import emilia_winner
+    emilia_winner.apply(emilia_extra)
+    # Prestige : !prestige, !repos, coût des activités.
+    import emilia_prestige
+    emilia_prestige.apply(emilia_extra)
     emilia_extra.main()
 
 
